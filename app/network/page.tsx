@@ -5,8 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Trash2, Plus } from "lucide-react";
+import { Trash2, Plus, UserPlus, Users } from "lucide-react";
 import { useRouter } from 'next/navigation';
+import { FriendshipDB, Friendship } from '@/lib/friendships';
+import { AddFriendshipDialog, FriendshipList } from '@/app/components/friendship-manager';
 
 interface ENSNetworkNode {
   id: string;
@@ -23,6 +25,8 @@ interface ENSNetworkEdge {
   to: string;
   label?: string;
   arrows?: string;
+  color?: { color: string; highlight: string } | string;
+  width?: number;
 }
 
 interface ENSProfileData {
@@ -48,6 +52,8 @@ export default function ENSNetworkPage() {
   });
   const [profilesData, setProfilesData] = useState<Record<string, ENSProfileData>>({});
   const [error, setError] = useState<string | null>(null);
+  const [friendships, setFriendships] = useState<Friendship[]>([]);
+  const [showAddDialog, setShowAddDialog] = useState(false);
   
   const networkRef = useRef<HTMLDivElement>(null);
   const networkInstance = useRef<any>(null);
@@ -147,6 +153,39 @@ export default function ENSNetworkPage() {
     }
   };
 
+  // Load friendships from localStorage
+  const loadFriendships = () => {
+    const storedFriendships = FriendshipDB.getFriendships();
+    setFriendships(storedFriendships);
+  };
+
+  // Add manual friendship
+  const handleAddFriendship = (from: string, to: string, label: string) => {
+    try {
+      const newFriendship = FriendshipDB.addFriendship({
+        from,
+        to,
+        label,
+        type: 'manual'
+      });
+      setFriendships(prev => [...prev, newFriendship]);
+      // Rebuild the graph with new friendship
+      buildNetworkGraph();
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Failed to add friendship');
+    }
+  };
+
+  // Remove friendship
+  const handleRemoveFriendship = (id: string, from: string, to: string) => {
+    const success = FriendshipDB.removeFriendship(id);
+    if (success) {
+      setFriendships(prev => prev.filter(f => f.id !== id));
+      // Rebuild the graph without this friendship
+      buildNetworkGraph();
+    }
+  };
+
   // Build network graph from profiles data
   const buildNetworkGraph = () => {
     const nodes: ENSNetworkNode[] = [];
@@ -177,6 +216,9 @@ export default function ENSNetworkPage() {
       });
     });
 
+    // Store social connections separately to avoid duplicates
+    const socialConnections: Record<string, string[]> = {};
+
     // Create edges based on shared social connections
     for (let i = 0; i < validProfiles.length; i++) {
       for (let j = i + 1; j < validProfiles.length; j++) {
@@ -199,19 +241,84 @@ export default function ENSNetworkPage() {
           connections.push('Telegram');
         }
 
-        // Add edge if there are connections
+        // Add edge if there are social connections
         if (connections.length > 0) {
+          const edgeKey = `${profile1.name}-${profile2.name}`;
+          socialConnections[edgeKey] = connections;
+          
           edges.push({
-            id: `${profile1.name}-${profile2.name}`,
+            id: `social-${edgeKey}`,
             from: profile1.name,
             to: profile2.name,
             label: connections.join(', '),
-            arrows: 'to'
+            arrows: 'to',
+            color: { color: '#2563eb', highlight: '#1d4ed8' }, // Blue for social connections
+            width: 2
           });
         }
       }
     }
 
+    // Add manual friendship edges
+    const currentFriendships = FriendshipDB.getFriendships();
+    currentFriendships
+      .filter(friendship => friendship.type === 'manual')
+      .forEach(friendship => {
+        // Check if both profiles exist in current network
+        const fromExists = validProfiles.some(p => p.name === friendship.from);
+        const toExists = validProfiles.some(p => p.name === friendship.to);
+        
+        if (fromExists && toExists) {
+          // Check if there's already a social connection
+          const socialKey1 = `${friendship.from}-${friendship.to}`;
+          const socialKey2 = `${friendship.to}-${friendship.from}`;
+          const hasSocialConnection = socialConnections[socialKey1] || socialConnections[socialKey2];
+          
+          if (hasSocialConnection) {
+            // Update existing social edge to include manual friendship
+            const existingEdgeIndex = edges.findIndex(e => 
+              (e.from === friendship.from && e.to === friendship.to) ||
+              (e.from === friendship.to && e.to === friendship.from)
+            );
+            
+            if (existingEdgeIndex >= 0) {
+              edges[existingEdgeIndex].label += ` + ${friendship.label || 'Friends'}`;
+              edges[existingEdgeIndex].color = { color: '#7c3aed', highlight: '#6d28d9' }; // Purple for mixed connections
+              edges[existingEdgeIndex].width = 4;
+            }
+          } else {
+            // Create new edge for manual friendship
+            edges.push({
+              id: friendship.id,
+              from: friendship.from,
+              to: friendship.to,
+              label: friendship.label || 'Friends',
+              arrows: 'to',
+              color: { color: '#16a34a', highlight: '#15803d' }, // Green for manual friendships
+              width: 3
+            });
+          }
+        }
+      });
+
+    // Update friendships state with both social and manual connections
+    const allFriendships: Friendship[] = [
+      ...currentFriendships,
+      // Add detected social connections as friendships
+      ...Object.entries(socialConnections).map(([key, connections]) => {
+        const [from, to] = key.split('-');
+        return {
+          id: `social-${key}`,
+          from,
+          to,
+          label: connections.join(', '),
+          type: 'social' as const,
+          createdAt: new Date().toISOString()
+        };
+      })
+    ];
+    
+    setFriendships(allFriendships);
     setNetworkData({ nodes, edges });
   };
 
@@ -245,6 +352,11 @@ export default function ENSNetworkPage() {
       setLoading(false);
     }
   };
+
+  // Load friendships on component mount
+  useEffect(() => {
+    loadFriendships();
+  }, []);
 
   // Initialize network visualization
   useEffect(() => {
@@ -284,6 +396,31 @@ export default function ENSNetworkPage() {
           interaction: {
             hover: true,
             selectConnectedEdges: false
+          },
+          manipulation: {
+            enabled: true,
+            addEdge: function(data: any, callback: any) {
+              // Handle manual edge addition
+              const currentProfiles = Object.values(profilesData).filter(p => !p.error);
+              const fromProfile = currentProfiles.find((p: ENSProfileData) => p.name === data.from);
+              const toProfile = currentProfiles.find((p: ENSProfileData) => p.name === data.to);
+              
+              if (fromProfile && toProfile && data.from !== data.to) {
+                handleAddFriendship(data.from, data.to, 'Friends');
+              }
+              callback(null); // Cancel the default edge addition
+            },
+            deleteEdge: function(data: any, callback: any) {
+              // Handle manual edge deletion
+              const currentFriendships = FriendshipDB.getFriendships();
+              data.edges.forEach((edgeId: string) => {
+                const friendship = currentFriendships.find((f: Friendship) => f.id === edgeId);
+                if (friendship && friendship.type === 'manual') {
+                  handleRemoveFriendship(friendship.id, friendship.from, friendship.to);
+                }
+              });
+              callback(null); // Cancel the default edge deletion
+            }
           }
         };
 
@@ -295,6 +432,24 @@ export default function ENSNetworkPage() {
             if (params.nodes.length > 0) {
               const nodeId = params.nodes[0];
               router.push(`/?ens=${encodeURIComponent(nodeId)}`);
+            }
+          });
+
+          // Handle right-click context menu
+          networkInstance.current.on("oncontext", (params: any) => {
+            params.event.preventDefault();
+            
+            if (params.nodes.length === 0 && params.edges.length > 0) {
+              // Right-clicked on edge - show delete option for manual friendships
+              const edgeId = params.edges[0];
+              const friendship = friendships.find(f => f.id === edgeId);
+              
+              if (friendship && friendship.type === 'manual') {
+                const shouldDelete = confirm(`Delete friendship between ${friendship.from} and ${friendship.to}?`);
+                if (shouldDelete) {
+                  handleRemoveFriendship(friendship.id, friendship.from, friendship.to);
+                }
+              }
             }
           });
         }
@@ -318,22 +473,27 @@ export default function ENSNetworkPage() {
         <div className="mb-10">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h1 className="text-4xl font-bold text-foreground mb-2">ENS Social Network</h1>
-              <p className="text-muted-foreground">Visualize connections between ENS profiles based on shared social media presence</p>
+              <h1 className="text-4xl font-bold text-foreground mb-2">
+                ENS Social Network
+              </h1>
+              <p className="text-muted-foreground text-lg">Visualize connections between ENS profiles based on shared social media presence</p>
             </div>
             <Button
               onClick={() => router.push('/')}
               variant="outline"
+              className="focus:ring-0 focus:outline-none hover:bg-muted transition-colors"
             >
-              Back to Profile Viewer
+              ← Back to Profile Viewer
             </Button>
           </div>
         </div>
 
         {/* ENS Names Input */}
-        <Card className="mb-8">
-          <CardHeader>
-            <CardTitle>Enter ENS Names</CardTitle>
+        <Card className="mb-8 shadow-sm border-2">
+          <CardHeader className="pb-4">
+            <CardTitle className="flex items-center gap-2">
+              📝 Enter ENS Names
+            </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             {ensNames.map((name, index) => (
@@ -342,13 +502,14 @@ export default function ENSNetworkPage() {
                   value={name}
                   onChange={(e) => updateEnsName(index, e.target.value)}
                   placeholder={`ENS name ${index + 1} (e.g., vitalik.eth)`}
-                  className="flex-1"
+                  className="flex-1 focus:ring-0 focus:outline-none hover:bg-muted/50 transition-colors"
                 />
                 {ensNames.length > 2 && (
                   <Button
                     onClick={() => removeEnsField(index)}
                     variant="outline"
                     size="icon"
+                    className="focus:ring-0 focus:outline-none hover:bg-destructive/10 hover:text-destructive hover:border-destructive/30 transition-colors"
                   >
                     <Trash2 className="h-4 w-4" />
                   </Button>
@@ -356,11 +517,11 @@ export default function ENSNetworkPage() {
               </div>
             ))}
             
-            <div className="flex gap-3">
+            <div className="flex gap-3 flex-wrap">
               <Button
                 onClick={addEnsField}
                 variant="outline"
-                className="flex items-center gap-2"
+                className="flex items-center gap-2 focus:ring-0 focus:outline-none hover:bg-muted transition-colors"
               >
                 <Plus className="h-4 w-4" />
                 Add ENS Name
@@ -368,6 +529,7 @@ export default function ENSNetworkPage() {
               <Button
                 onClick={fetchAllProfiles}
                 disabled={loading || ensNames.filter(n => n.trim()).length < 2}
+                className="focus:ring-0 focus:outline-none hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {loading ? (
                   <span className="flex items-center gap-2">
@@ -375,9 +537,21 @@ export default function ENSNetworkPage() {
                     Building Network...
                   </span>
                 ) : (
-                  "Visualize Network"
+                  <span className="flex items-center gap-2">
+                    🕸️ Visualize Network
+                  </span>
                 )}
               </Button>
+              {Object.keys(profilesData).length >= 2 && (
+                <Button
+                  onClick={() => setShowAddDialog(true)}
+                  variant="outline"
+                  className="flex items-center gap-2 focus:ring-0 focus:outline-none hover:bg-green-50 hover:text-green-700 hover:border-green-200 transition-colors"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  Add Friendship
+                </Button>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -404,6 +578,38 @@ export default function ENSNetworkPage() {
           </Card>
         )}
 
+        {/* Friendship Management */}
+        {!loading && Object.keys(profilesData).length > 0 && (
+          <div className="mb-6 space-y-4">
+            <FriendshipList 
+              friendships={friendships}
+              onRemoveFriendship={handleRemoveFriendship}
+            />
+            
+            {/* Management Actions */}
+            <Card>
+              <CardContent className="pt-6">
+                <div className="flex gap-3 items-center">
+                  <Button
+                    onClick={() => {
+                      FriendshipDB.clearAllFriendships();
+                      setFriendships([]);
+                      buildNetworkGraph();
+                    }}
+                    variant="outline"
+                    className="text-red-600 border-red-200 hover:bg-red-50"
+                  >
+                    Clear All Manual Friendships
+                  </Button>
+                  <span className="text-sm text-muted-foreground">
+                    This will remove all manually added friendships but keep social media connections
+                  </span>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        )}
+
         {/* Network Visualization */}
         {!loading && networkData.nodes.length > 0 && (
           <div className="space-y-6">
@@ -419,11 +625,26 @@ export default function ENSNetworkPage() {
                   style={{ width: '100%', height: '600px' }}
                   className="border rounded-lg"
                 />
-                <div className="mt-4 text-sm text-muted-foreground">
-                  <p>• Each node represents an ENS profile</p>
-                  <p>• Edges connect profiles with shared social media platforms</p>
-                  <p>• Click on any node to view the detailed profile</p>
-                  <p>• Drag nodes to rearrange the network layout</p>
+                <div className="mt-4 space-y-2">
+                  <div className="text-sm text-muted-foreground">
+                    <p>• Each node represents an ENS profile</p>
+                    <p>• <span className="text-blue-600">Blue edges</span> show shared social media connections</p>
+                    <p>• <span className="text-green-600">Green edges</span> show manual friendships you've added</p>
+                    <p>• <span className="text-purple-600">Purple edges</span> show combined social + manual connections</p>
+                    <p>• Click on any node to view the detailed profile</p>
+                    <p>• Drag nodes to rearrange the network layout</p>
+                    <p>• Use the "Add Friendship" button to create manual connections</p>
+                    <p>• Right-click on green edges to delete manual friendships</p>
+                  </div>
+                  
+                  <div className="text-xs text-muted-foreground bg-muted/30 p-2 rounded">
+                    <strong>Network Stats:</strong> {networkData.nodes.length} profiles, {networkData.edges.length} connections
+                    {friendships.length > 0 && (
+                      <span className="ml-2">
+                        ({friendships.filter(f => f.type === 'manual').length} manual, {friendships.filter(f => f.type === 'social').length} social)
+                      </span>
+                    )}
+                  </div>
                 </div>
               </CardContent>
             </Card>
@@ -476,6 +697,15 @@ export default function ENSNetworkPage() {
               </div>
             </CardContent>
           </Card>
+        )}
+
+        {/* Add Friendship Dialog */}
+        {showAddDialog && (
+          <AddFriendshipDialog
+            availableProfiles={Object.keys(profilesData).filter(name => !profilesData[name].error)}
+            onAddFriendship={handleAddFriendship}
+            onClose={() => setShowAddDialog(false)}
+          />
         )}
       </div>
     </div>

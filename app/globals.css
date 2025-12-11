@@ -114,9 +114,38 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
   }
   body {
     @apply bg-background text-foreground;
+  }
+  
+  /* Remove focus rings globally */
+  *:focus {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+  
+  *:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+  
+  /* Custom focus styles for better accessibility */
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    @apply ring-0 border-primary/60;
+  }
+  
+  /* Improved hover and active states */
+  button:hover {
+    transition: all 0.2s ease-in-out;
+  }
+  
+  input:hover,
+  select:hover {
+    @apply border-primary/40;
   }
 }
