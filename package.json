@@ -23,7 +23,9 @@
     "react": "19.2.1",
     "react-dom": "19.2.1",
     "tailwind-merge": "^3.4.0",
-    "viem": "^2.41.2"
+    "viem": "^2.41.2",
+    "vis-data": "^8.0.3",
+    "vis-network": "^10.0.2"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

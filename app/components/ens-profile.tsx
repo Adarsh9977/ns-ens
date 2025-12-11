@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { ethers } from "ethers";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -63,6 +64,7 @@ interface AvatarInfo {
 }
 
 export default function ENSProfile({ initialENS = "" }: ENSProfileProps) {
+  const router = useRouter();
   const [ens, setEns] = useState<string>(initialENS);
   const [loading, setLoading] = useState<boolean>(false);
   const [notFound, setNotFound] = useState<boolean>(false);
@@ -268,6 +270,7 @@ export default function ENSProfile({ initialENS = "" }: ENSProfileProps) {
       // Extract avatar
       if (texts.avatar) {
         setAvatar(texts.avatar);
+        setAvatarInfo(parseAvatarUri(texts.avatar));
       }
       
       // Extract social media handles
@@ -355,11 +358,18 @@ export default function ENSProfile({ initialENS = "" }: ENSProfileProps) {
       <div className="max-w-5xl mx-auto px-4 py-12">
         {/* Header */}
         <div className="mb-10">
-          <div className="flex items-center gap-4 mb-4">
+          <div className="flex items-center justify-between mb-4">
             <div>
               <h1 className="text-4xl font-bold text-foreground mb-2">ENS Profile Viewer</h1>
               <p className="text-muted-foreground">Search and view detailed ENS profile information</p>
             </div>
+            <Button
+              onClick={() => router.push('/network')}
+              variant="outline"
+              className="flex items-center gap-2"
+            >
+              🕸️ Network Graph
+            </Button>
           </div>
         </div>
 
@@ -505,14 +515,9 @@ export default function ENSProfile({ initialENS = "" }: ENSProfileProps) {
               <CardWrapper title="Basic Information" icon="ℹ️">
                 <div className="flex gap-6">
                   {/* Avatar in Left Corner */}
-                  {avatar && (
+                  {avatarInfo.type !== 'none' && (
                     <div className="flex-shrink-0">
-                      <Avatar className="h-24 w-24">
-                        <AvatarImage src={avatar} alt={ens} />
-                        <AvatarFallback className="text-2xl font-bold">
-                          {ens.charAt(0).toUpperCase()}
-                        </AvatarFallback>
-                      </Avatar>
+                      <AvatarDisplay avatarInfo={avatarInfo} ensName={ens} className="h-24 w-24" />
                     </div>
                   )}
                   
@@ -749,6 +754,54 @@ export default function ENSProfile({ initialENS = "" }: ENSProfileProps) {
         )}
       </div>
     </div>
+  );
+}
+
+interface AvatarDisplayProps {
+  avatarInfo: AvatarInfo;
+  ensName: string;
+  className?: string;
+}
+
+function AvatarDisplay({ avatarInfo, ensName, className = "h-16 w-16" }: AvatarDisplayProps) {
+  if (avatarInfo.type === 'none') {
+    return (
+      <Avatar className={className}>
+        <AvatarFallback className="text-lg font-bold">
+          {ensName.charAt(0).toUpperCase()}
+        </AvatarFallback>
+      </Avatar>
+    );
+  }
+
+  if (avatarInfo.type === 'nft') {
+    return (
+      <div className="cursor-pointer" onClick={() => avatarInfo.openseaUrl && window.open(avatarInfo.openseaUrl, '_blank')}>
+        <Avatar className={className}>
+          <AvatarImage 
+            src={avatarInfo.imageUrl} 
+            alt={avatarInfo.fallbackLabel || ensName}
+            onError={(e) => {
+              // If NFT image fails to load, show fallback
+              (e.target as HTMLImageElement).style.display = 'none';
+            }}
+          />
+          <AvatarFallback className="text-lg font-bold">
+            {avatarInfo.fallbackLabel || ensName.charAt(0).toUpperCase()}
+          </AvatarFallback>
+        </Avatar>
+      </div>
+    );
+  }
+
+  // For regular images (IPFS, HTTP, etc.)
+  return (
+    <Avatar className={className}>
+      <AvatarImage src={avatarInfo.imageUrl} alt={ensName} />
+      <AvatarFallback className="text-lg font-bold">
+        {ensName.charAt(0).toUpperCase()}
+      </AvatarFallback>
+    </Avatar>
   );
 }
 
