@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient } from '../generated/prisma/client';
 
 // Global variable to store the Prisma client instance
 const globalForPrisma = globalThis as unknown as {
