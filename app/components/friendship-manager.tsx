@@ -31,21 +31,72 @@ export function AddFriendshipDialog({
   const [fromProfile, setFromProfile] = useState('');
   const [toProfile, setToProfile] = useState('');
   const [label, setLabel] = useState('Friends');
+  const [useManualInput, setUseManualInput] = useState(false);
+  const [manualFromEns, setManualFromEns] = useState('');
+  const [manualToEns, setManualToEns] = useState('');
+  const [validationErrors, setValidationErrors] = useState<string[]>([]);
+
+  // Validate ENS name format
+  const validateENSName = (name: string): { isValid: boolean; error?: string } => {
+    if (!name || typeof name !== 'string') {
+      return { isValid: false, error: 'ENS name is required' };
+    }
+    
+    const trimmed = name.trim();
+    if (!trimmed) {
+      return { isValid: false, error: 'ENS name cannot be empty' };
+    }
+    
+    if (!trimmed.includes('.')) {
+      return { isValid: false, error: 'Invalid ENS format (must include .eth or other TLD)' };
+    }
+    
+    if (!/^[a-zA-Z0-9-_.]+$/.test(trimmed)) {
+      return { isValid: false, error: 'ENS name contains invalid characters' };
+    }
+    
+    return { isValid: true };
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setValidationErrors([]);
     
-    if (!fromProfile || !toProfile) {
-      alert('Please select both profiles');
-      return;
+    // Get the actual ENS names (from dropdown or manual input)
+    const finalFromProfile = useManualInput ? manualFromEns.trim() : fromProfile;
+    const finalToProfile = useManualInput ? manualToEns.trim() : toProfile;
+    
+    const errors: string[] = [];
+    
+    // Validate both profiles are provided
+    if (!finalFromProfile || !finalToProfile) {
+      errors.push('Please provide both ENS names');
     }
     
-    if (fromProfile === toProfile) {
-      alert('Cannot create friendship with self');
+    // Validate they're not the same
+    if (finalFromProfile && finalToProfile && finalFromProfile.toLowerCase() === finalToProfile.toLowerCase()) {
+      errors.push('Cannot create friendship with the same ENS name');
+    }
+    
+    // If using manual input, validate ENS format
+    if (useManualInput) {
+      const fromValidation = validateENSName(finalFromProfile);
+      const toValidation = validateENSName(finalToProfile);
+      
+      if (!fromValidation.isValid) {
+        errors.push(`From ENS: ${fromValidation.error}`);
+      }
+      if (!toValidation.isValid) {
+        errors.push(`To ENS: ${toValidation.error}`);
+      }
+    }
+    
+    if (errors.length > 0) {
+      setValidationErrors(errors);
       return;
     }
 
-    onAddFriendship(fromProfile, toProfile, label);
+    onAddFriendship(finalFromProfile, finalToProfile, label);
     onClose();
   };
 
@@ -70,8 +121,51 @@ export function AddFriendshipDialog({
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-6">
-            <div className="space-y-2">
-              <Label htmlFor="from-profile" className="text-sm font-medium">From Profile</Label>
+            {/* Input Mode Toggle */}
+            <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
+              <span className="text-sm font-medium">Input Mode</span>
+              <Button
+                type="button"
+                variant={useManualInput ? "default" : "outline"}
+                size="sm"
+                onClick={() => {
+                  setUseManualInput(!useManualInput);
+                  setValidationErrors([]);
+                  // Clear inputs when switching modes
+                  if (!useManualInput) {
+                    setFromProfile('');
+                    setToProfile('');
+                  } else {
+                    setManualFromEns('');
+                    setManualToEns('');
+                  }
+                }}
+                className="text-xs focus:ring-0 focus:outline-none"
+              >
+                {useManualInput ? 'Manual ENS Input' : 'Select from Network'}
+              </Button>
+            </div>
+
+            {/* Validation Errors */}
+            {validationErrors.length > 0 && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
+                <p className="text-sm font-medium text-red-800 mb-1">Validation Errors:</p>
+                <ul className="text-sm text-red-700 space-y-1">
+                  {validationErrors.map((error, index) => (
+                    <li key={index} className="flex items-center gap-2">
+                      <span className="text-red-500">•</span>
+                      {error}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Profile Selection - Conditional Rendering */}
+            {!useManualInput ? (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="from-profile" className="text-sm font-medium">From Profile</Label>
               <Select value={fromProfile} onValueChange={setFromProfile}>
                 <SelectTrigger className="focus:ring-0 focus:outline-none hover:bg-muted/50 transition-colors">
                   <SelectValue placeholder="Select first profile" />
@@ -90,25 +184,52 @@ export function AddFriendshipDialog({
               </Select>
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="to-profile" className="text-sm font-medium">To Profile</Label>
-              <Select value={toProfile} onValueChange={setToProfile}>
-                <SelectTrigger className="focus:ring-0 focus:outline-none hover:bg-muted/50 transition-colors">
-                  <SelectValue placeholder="Select second profile" />
-                </SelectTrigger>
-                <SelectContent className="focus:ring-0 focus:outline-none">
-                  {filteredToProfiles.map(profile => (
-                    <SelectItem 
-                      key={profile} 
-                      value={profile}
-                      className="focus:ring-0 focus:outline-none hover:bg-muted cursor-pointer"
-                    >
-                      {profile}
+                <div className="space-y-2">
+                  <Label htmlFor="to-profile" className="text-sm font-medium">To Profile</Label>
+                  <Select value={toProfile} onValueChange={setToProfile}>
+                    <SelectTrigger className="focus:ring-0 focus:outline-none hover:bg-muted/50 transition-colors">
+                      <SelectValue placeholder="Select second profile" />
+                    </SelectTrigger>
+                    <SelectContent className="focus:ring-0 focus:outline-none">
+                      {filteredToProfiles.map(profile => (
+                        <SelectItem 
+                          key={profile} 
+                          value={profile}
+                          className="focus:ring-0 focus:outline-none hover:bg-muted cursor-pointer"
+                        >
+                          {profile}
                     </SelectItem>
                   ))}
-                </SelectContent>
-              </Select>
-            </div>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </>
+            ) : (
+              // Manual ENS Input Mode
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="manual-from-ens" className="text-sm font-medium">From ENS Name</Label>
+                  <Input
+                    id="manual-from-ens"
+                    value={manualFromEns}
+                    onChange={(e) => setManualFromEns(e.target.value)}
+                    placeholder="e.g., vitalik.eth"
+                    className="focus:ring-0 focus:outline-none hover:bg-muted/50 transition-colors"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="manual-to-ens" className="text-sm font-medium">To ENS Name</Label>
+                  <Input
+                    id="manual-to-ens"
+                    value={manualToEns}
+                    onChange={(e) => setManualToEns(e.target.value)}
+                    placeholder="e.g., nick.eth"
+                    className="focus:ring-0 focus:outline-none hover:bg-muted/50 transition-colors"
+                  />
+                </div>
+              </>
+            )}
 
             <div className="space-y-2">
               <Label htmlFor="label" className="text-sm font-medium">Relationship Label</Label>

@@ -73,10 +73,13 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Create the friendship
+    // Small delay to ensure database transactions complete
+    await new Promise(resolve => setTimeout(resolve, 100));
+
+    // Create the friendship (normalize ENS names)
     const friendship = await FriendshipService.createFriendship({
-      fromEns: from,
-      toEns: to,
+      fromEns: from.toLowerCase(),
+      toEns: to.toLowerCase(),
       label,
       type: type.toUpperCase() as any,
     });

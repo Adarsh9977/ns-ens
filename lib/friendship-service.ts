@@ -47,8 +47,11 @@ export class FriendshipService {
         throw new Error(`ensName is required for profile upsert. Received: ${JSON.stringify(profileData)}`);
       }
 
+      // Normalize ENS name to lowercase for consistency
+      const normalizedEnsName = profileData.ensName.toLowerCase();
+      
       const profile = await prisma.eNSProfile.upsert({
-        where: { ensName: profileData.ensName },
+        where: { ensName: normalizedEnsName },
         update: {
           resolvedAddress: profileData.resolvedAddress,
           avatar: profileData.avatar,
@@ -60,7 +63,7 @@ export class FriendshipService {
           lastSynced: new Date(),
         },
         create: {
-          ensName: profileData.ensName,
+          ensName: normalizedEnsName,
           resolvedAddress: profileData.resolvedAddress,
           avatar: profileData.avatar,
           twitterHandle: profileData.twitterHandle,
@@ -83,7 +86,7 @@ export class FriendshipService {
   static async getENSProfile(ensName: string) {
     try {
       return await prisma.eNSProfile.findUnique({
-        where: { ensName },
+        where: { ensName: ensName.toLowerCase() },
         include: {
           friendshipsFrom: {
             include: {
@@ -108,18 +111,26 @@ export class FriendshipService {
    */
   static async createFriendship(input: CreateFriendshipInput) {
     try {
-      // Ensure both profiles exist
-      const fromProfile = await prisma.eNSProfile.findUnique({
-        where: { ensName: input.fromEns }
+      // Normalize ENS names to lowercase for consistency
+      const normalizedFromEns = input.fromEns.toLowerCase();
+      const normalizedToEns = input.toEns.toLowerCase();
+      
+      console.log(`Creating friendship: ${normalizedFromEns} -> ${normalizedToEns}`);
+      
+      // Create or get profiles (create if they don't exist)
+      const fromProfile = await prisma.eNSProfile.upsert({
+        where: { ensName: normalizedFromEns },
+        update: { lastSynced: new Date() },
+        create: { ensName: normalizedFromEns }
       });
       
-      const toProfile = await prisma.eNSProfile.findUnique({
-        where: { ensName: input.toEns }
+      const toProfile = await prisma.eNSProfile.upsert({
+        where: { ensName: normalizedToEns },
+        update: { lastSynced: new Date() },
+        create: { ensName: normalizedToEns }
       });
-
-      if (!fromProfile || !toProfile) {
-        throw new Error('One or both ENS profiles not found. Please sync profiles first.');
-      }
+      
+      console.log(`Profile upsert results: from=${fromProfile.id}, to=${toProfile.id}`);
 
       // Check if friendship already exists (in either direction)
       const existingFriendship = await prisma.friendship.findFirst({
@@ -215,7 +226,7 @@ export class FriendshipService {
   static async getFriendshipsForENS(ensName: string) {
     try {
       const profile = await prisma.eNSProfile.findUnique({
-        where: { ensName },
+        where: { ensName: ensName.toLowerCase() },
         include: {
           friendshipsFrom: {
             include: {
