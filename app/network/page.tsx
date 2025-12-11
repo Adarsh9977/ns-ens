@@ -7,7 +7,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Trash2, Plus, UserPlus, Users } from "lucide-react";
 import { useRouter } from 'next/navigation';
-import { FriendshipDB, Friendship } from '@/lib/friendships';
+import { FriendshipDB, Friendship } from '@/lib/friendships-db';
 import { AddFriendshipDialog, FriendshipList } from '@/app/components/friendship-manager';
 
 interface ENSNetworkNode {
@@ -54,6 +54,7 @@ export default function ENSNetworkPage() {
   const [error, setError] = useState<string | null>(null);
   const [friendships, setFriendships] = useState<Friendship[]>([]);
   const [showAddDialog, setShowAddDialog] = useState(false);
+  const [socialDetectionCompleted, setSocialDetectionCompleted] = useState(false);
   
   const networkRef = useRef<HTMLDivElement>(null);
   const networkInstance = useRef<any>(null);
@@ -153,36 +154,78 @@ export default function ENSNetworkPage() {
     }
   };
 
-  // Load friendships from localStorage
-  const loadFriendships = () => {
-    const storedFriendships = FriendshipDB.getFriendships();
-    setFriendships(storedFriendships);
+  // Load friendships from database
+  const loadFriendships = async () => {
+    try {
+      const storedFriendships = await FriendshipDB.getFriendships();
+      setFriendships(storedFriendships);
+    } catch (error) {
+      console.error('Error loading friendships:', error);
+      setFriendships([]);
+    }
   };
 
   // Add manual friendship
-  const handleAddFriendship = (from: string, to: string, label: string) => {
+  const handleAddFriendship = async (from: string, to: string, label: string) => {
     try {
-      const newFriendship = FriendshipDB.addFriendship({
+      // Prepare current profiles for the API
+      const profilesForAPI = Object.values(profilesData).filter(p => !p.error);
+      
+      const newFriendship = await FriendshipDB.addFriendship({
         from,
         to,
         label,
         type: 'manual'
-      });
-      setFriendships(prev => [...prev, newFriendship]);
-      // Rebuild the graph with new friendship
-      buildNetworkGraph();
+      }, profilesForAPI);
+      
+      // Fetch profiles that might not be in our current state
+      const profilesToFetch = [from, to].filter(ensName => 
+        !profilesData[ensName] || profilesData[ensName].error
+      );
+      
+      // Add new profiles to profilesData if they don't exist
+      if (profilesToFetch.length > 0) {
+        const newProfiles: Record<string, ENSProfileData> = {};
+        
+        for (const ensName of profilesToFetch) {
+          try {
+            const profile = await fetchENSProfile(ensName);
+            newProfiles[ensName] = profile;
+          } catch (error) {
+            console.error(`Failed to fetch profile for ${ensName}:`, error);
+            newProfiles[ensName] = {
+              name: ensName,
+              error: 'Failed to load profile',
+              socialHandles: {},
+              textRecords: {}
+            };
+          }
+        }
+        
+        // Update profilesData with new profiles
+        setProfilesData(prev => ({ ...prev, ...newProfiles }));
+      }
+      
+      // Reload all friendships to get the updated state
+      await loadFriendships();
+      // Note: buildNetworkGraph() will be called automatically via useEffect when profilesData changes
     } catch (error) {
       alert(error instanceof Error ? error.message : 'Failed to add friendship');
     }
   };
 
   // Remove friendship
-  const handleRemoveFriendship = (id: string, from: string, to: string) => {
-    const success = FriendshipDB.removeFriendship(id);
-    if (success) {
-      setFriendships(prev => prev.filter(f => f.id !== id));
-      // Rebuild the graph without this friendship
-      buildNetworkGraph();
+  const handleRemoveFriendship = async (id: string, from: string, to: string) => {
+    try {
+      const success = await FriendshipDB.removeFriendship(id);
+      if (success) {
+        // Reload all friendships to get the updated state
+        await loadFriendships();
+        // Note: buildNetworkGraph() will be called automatically via useEffect when friendships change
+      }
+    } catch (error) {
+      console.error('Error removing friendship:', error);
+      alert('Failed to remove friendship');
     }
   };
 
@@ -216,109 +259,51 @@ export default function ENSNetworkPage() {
       });
     });
 
-    // Store social connections separately to avoid duplicates
-    const socialConnections: Record<string, string[]> = {};
-
-    // Create edges based on shared social connections
-    for (let i = 0; i < validProfiles.length; i++) {
-      for (let j = i + 1; j < validProfiles.length; j++) {
-        const profile1 = validProfiles[i];
-        const profile2 = validProfiles[j];
+    // Create edges from database friendships only (no local social detection)
+    friendships.forEach(friendship => {
+      // Check if both profiles exist in current network
+      const fromExists = validProfiles.some(p => p.name === friendship.from);
+      const toExists = validProfiles.some(p => p.name === friendship.to);
+      
+      if (fromExists && toExists) {
+        let edgeColor, edgeWidth, edgeLabel;
         
-        const connections: string[] = [];
-        
-        // Check for shared social media platforms
-        if (profile1.socialHandles.twitter && profile2.socialHandles.twitter) {
-          connections.push('Twitter');
-        }
-        if (profile1.socialHandles.github && profile2.socialHandles.github) {
-          connections.push('GitHub');
-        }
-        if (profile1.socialHandles.discord && profile2.socialHandles.discord) {
-          connections.push('Discord');
-        }
-        if (profile1.socialHandles.telegram && profile2.socialHandles.telegram) {
-          connections.push('Telegram');
+        // Style edges based on friendship type
+        switch (friendship.type) {
+          case 'social':
+            edgeColor = { color: '#2563eb', highlight: '#1d4ed8' }; // Blue for social connections
+            edgeWidth = 2;
+            edgeLabel = friendship.sharedPlatforms?.join(', ') || friendship.label || 'Social';
+            break;
+          case 'manual':
+            edgeColor = { color: '#16a34a', highlight: '#15803d' }; // Green for manual friendships
+            edgeWidth = 3;
+            edgeLabel = friendship.label || 'Friends';
+            break;
+          case 'mixed':
+            edgeColor = { color: '#7c3aed', highlight: '#6d28d9' }; // Purple for mixed connections
+            edgeWidth = 4;
+            edgeLabel = friendship.label || 'Mixed Connection';
+            break;
+          default:
+            edgeColor = { color: '#6b7280', highlight: '#4b5563' }; // Gray for unknown
+            edgeWidth = 2;
+            edgeLabel = friendship.label || 'Connection';
         }
 
-        // Add edge if there are social connections
-        if (connections.length > 0) {
-          const edgeKey = `${profile1.name}-${profile2.name}`;
-          socialConnections[edgeKey] = connections;
-          
-          edges.push({
-            id: `social-${edgeKey}`,
-            from: profile1.name,
-            to: profile2.name,
-            label: connections.join(', '),
-            arrows: 'to',
-            color: { color: '#2563eb', highlight: '#1d4ed8' }, // Blue for social connections
-            width: 2
-          });
-        }
+        edges.push({
+          id: friendship.id,
+          from: friendship.from,
+          to: friendship.to,
+          label: edgeLabel,
+          arrows: 'to',
+          color: edgeColor,
+          width: edgeWidth
+        });
       }
-    }
+    });
 
-    // Add manual friendship edges
-    const currentFriendships = FriendshipDB.getFriendships();
-    currentFriendships
-      .filter(friendship => friendship.type === 'manual')
-      .forEach(friendship => {
-        // Check if both profiles exist in current network
-        const fromExists = validProfiles.some(p => p.name === friendship.from);
-        const toExists = validProfiles.some(p => p.name === friendship.to);
-        
-        if (fromExists && toExists) {
-          // Check if there's already a social connection
-          const socialKey1 = `${friendship.from}-${friendship.to}`;
-          const socialKey2 = `${friendship.to}-${friendship.from}`;
-          const hasSocialConnection = socialConnections[socialKey1] || socialConnections[socialKey2];
-          
-          if (hasSocialConnection) {
-            // Update existing social edge to include manual friendship
-            const existingEdgeIndex = edges.findIndex(e => 
-              (e.from === friendship.from && e.to === friendship.to) ||
-              (e.from === friendship.to && e.to === friendship.from)
-            );
-            
-            if (existingEdgeIndex >= 0) {
-              edges[existingEdgeIndex].label += ` + ${friendship.label || 'Friends'}`;
-              edges[existingEdgeIndex].color = { color: '#7c3aed', highlight: '#6d28d9' }; // Purple for mixed connections
-              edges[existingEdgeIndex].width = 4;
-            }
-          } else {
-            // Create new edge for manual friendship
-            edges.push({
-              id: friendship.id,
-              from: friendship.from,
-              to: friendship.to,
-              label: friendship.label || 'Friends',
-              arrows: 'to',
-              color: { color: '#16a34a', highlight: '#15803d' }, // Green for manual friendships
-              width: 3
-            });
-          }
-        }
-      });
-
-    // Update friendships state with both social and manual connections
-    const allFriendships: Friendship[] = [
-      ...currentFriendships,
-      // Add detected social connections as friendships
-      ...Object.entries(socialConnections).map(([key, connections]) => {
-        const [from, to] = key.split('-');
-        return {
-          id: `social-${key}`,
-          from,
-          to,
-          label: connections.join(', '),
-          type: 'social' as const,
-          createdAt: new Date().toISOString()
-        };
-      })
-    ];
-    
-    setFriendships(allFriendships);
+    // Update the network data (don't update friendships state to avoid loops)
     setNetworkData({ nodes, edges });
   };
 
@@ -357,6 +342,24 @@ export default function ENSNetworkPage() {
   useEffect(() => {
     loadFriendships();
   }, []);
+
+  // Process profiles and auto-detect social connections
+  const processProfilesAndDetectConnections = async () => {
+    if (Object.keys(profilesData).length === 0 || socialDetectionCompleted) return;
+    
+    try {
+      const profilesArray = Object.values(profilesData).filter(p => !p.error);
+      const result = await FriendshipDB.processProfilesAndDetectConnections(profilesArray);
+      
+      // Update friendships with the new data
+      setFriendships(result.allFriendships);
+      setSocialDetectionCompleted(true);
+      
+      console.log('Social detection result:', result.socialResult);
+    } catch (error) {
+      console.error('Error processing profiles and detecting connections:', error);
+    }
+  };
 
   // Initialize network visualization
   useEffect(() => {
@@ -412,9 +415,8 @@ export default function ENSNetworkPage() {
             },
             deleteEdge: function(data: any, callback: any) {
               // Handle manual edge deletion
-              const currentFriendships = FriendshipDB.getFriendships();
               data.edges.forEach((edgeId: string) => {
-                const friendship = currentFriendships.find((f: Friendship) => f.id === edgeId);
+                const friendship = friendships.find((f: Friendship) => f.id === edgeId);
                 if (friendship && friendship.type === 'manual') {
                   handleRemoveFriendship(friendship.id, friendship.from, friendship.to);
                 }
@@ -459,12 +461,24 @@ export default function ENSNetworkPage() {
     }
   }, [networkData, router]);
 
-  // Build graph when profiles data changes
+  // Reset social detection when profiles change significantly
+  useEffect(() => {
+    setSocialDetectionCompleted(false);
+  }, [Object.keys(profilesData).length]);
+
+  // Auto-detect social connections when profiles are loaded (only once)
+  useEffect(() => {
+    if (Object.keys(profilesData).length > 0 && !socialDetectionCompleted) {
+      processProfilesAndDetectConnections();
+    }
+  }, [profilesData, socialDetectionCompleted]);
+
+  // Rebuild graph when friendships or profiles change
   useEffect(() => {
     if (Object.keys(profilesData).length > 0) {
       buildNetworkGraph();
     }
-  }, [profilesData]);
+  }, [friendships, profilesData]);
 
   return (
     <div className="min-h-screen bg-background">
@@ -591,13 +605,18 @@ export default function ENSNetworkPage() {
               <CardContent className="pt-6">
                 <div className="flex gap-3 items-center">
                   <Button
-                    onClick={() => {
-                      FriendshipDB.clearAllFriendships();
-                      setFriendships([]);
-                      buildNetworkGraph();
+                    onClick={async () => {
+                      try {
+                        await FriendshipDB.clearAllFriendships();
+                        await loadFriendships();
+                        buildNetworkGraph();
+                      } catch (error) {
+                        console.error('Error clearing friendships:', error);
+                        alert('Failed to clear friendships');
+                      }
                     }}
                     variant="outline"
-                    className="text-red-600 border-red-200 hover:bg-red-50"
+                    className="text-red-600 border-red-200 hover:bg-red-50 focus:ring-0 focus:outline-none"
                   >
                     Clear All Manual Friendships
                   </Button>

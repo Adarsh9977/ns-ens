@@ -1,0 +1,98 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ENS Profile model to store basic profile information
+model ENSProfile {
+  id              String @id @default(cuid())
+  ensName         String @unique
+  resolvedAddress String?
+  avatar          String?
+  
+  // Social media handles
+  twitterHandle   String?
+  githubHandle    String?
+  discordHandle   String?
+  telegramHandle  String?
+  
+  // Text records as JSON
+  textRecords     Json?
+  
+  // Timestamps
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  lastSynced      DateTime @default(now())
+  
+  // Relations
+  friendshipsFrom Friendship[] @relation("FriendshipFrom")
+  friendshipsTo   Friendship[] @relation("FriendshipTo")
+  
+  @@map("ens_profiles")
+}
+
+// Friendship connections between ENS profiles
+model Friendship {
+  id        String @id @default(cuid())
+  
+  // Relationship participants
+  fromEnsId String
+  toEnsId   String
+  
+  // Friendship metadata
+  label     String?
+  type      FriendshipType @default(MANUAL)
+  strength  Float @default(1.0) // Connection strength (0-1)
+  
+  // Social platform connections
+  sharedPlatforms Json? // Array of shared social platforms
+  
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // Relations
+  fromProfile ENSProfile @relation("FriendshipFrom", fields: [fromEnsId], references: [id], onDelete: Cascade)
+  toProfile   ENSProfile @relation("FriendshipTo", fields: [toEnsId], references: [id], onDelete: Cascade)
+  
+  // Constraints
+  @@unique([fromEnsId, toEnsId])
+  @@index([fromEnsId])
+  @@index([toEnsId])
+  @@map("friendships")
+}
+
+// Friendship type enum
+enum FriendshipType {
+  MANUAL    // Manually added by user
+  SOCIAL    // Detected from social media connections
+  MIXED     // Both manual and social
+}
+
+// Activity log for tracking friendship changes
+model FriendshipActivity {
+  id           String @id @default(cuid())
+  friendshipId String
+  action       ActivityAction
+  details      Json?
+  
+  createdAt    DateTime @default(now())
+  
+  @@index([friendshipId])
+  @@map("friendship_activities")
+}
+
+enum ActivityAction {
+  CREATED
+  UPDATED
+  DELETED
+  SOCIAL_DETECTED
+  SOCIAL_LOST
+}

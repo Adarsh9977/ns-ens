@@ -1,14 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { FriendshipDB, Friendship } from '@/lib/friendships';
+import { FriendshipService } from '@/lib/friendship-service';
+import { connectToDatabase } from '@/lib/db';
 
 export async function GET() {
   try {
-    // For server-side, we'll return an empty array since localStorage is client-side
-    // The client will call this to establish the API contract
-    return NextResponse.json({ friendships: [] });
+    await connectToDatabase();
+    const friendships = await FriendshipService.getAllFriendships();
+    
+    return NextResponse.json({ 
+      success: true,
+      friendships: friendships.map((f: any) => ({
+        id: f.id,
+        from: f.fromProfile.ensName,
+        to: f.toProfile.ensName,
+        label: f.label,
+        type: f.type.toLowerCase(),
+        strength: f.strength,
+        sharedPlatforms: f.sharedPlatforms,
+        createdAt: f.createdAt.toISOString()
+      }))
+    });
   } catch (error) {
+    console.error('GET /api/friendships error:', error);
     return NextResponse.json(
-      { error: 'Failed to fetch friendships' }, 
+      { error: 'Failed to fetch friendships', details: error instanceof Error ? error.message : 'Unknown error' }, 
       { status: 500 }
     );
   }
@@ -16,8 +31,9 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
+    await connectToDatabase();
     const body = await request.json();
-    const { from, to, label, type = 'manual' } = body;
+    const { from, to, label, type = 'manual', profiles } = body;
 
     if (!from || !to) {
       return NextResponse.json(
@@ -33,23 +49,55 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Since we're using localStorage, we'll return success
-    // The actual operation will be handled on the client side
+    // If profiles data is provided, sync them first
+    if (profiles && Array.isArray(profiles)) {
+      for (const profileData of profiles) {
+        // Skip invalid profiles
+        if (!profileData.name && !profileData.ensName) {
+          continue;
+        }
+
+        // Extract social handles from the profile data
+        const socialHandles = profileData.socialHandles || {};
+        
+        await FriendshipService.upsertENSProfile({
+          ensName: profileData.name || profileData.ensName,
+          resolvedAddress: profileData.resolvedAddress,
+          avatar: profileData.avatar,
+          twitterHandle: socialHandles.twitter,
+          githubHandle: socialHandles.github,
+          discordHandle: socialHandles.discord,
+          telegramHandle: socialHandles.telegram,
+          textRecords: profileData.textRecords || {},
+        });
+      }
+    }
+
+    // Create the friendship
+    const friendship = await FriendshipService.createFriendship({
+      fromEns: from,
+      toEns: to,
+      label,
+      type: type.toUpperCase() as any,
+    });
+
     return NextResponse.json({ 
       success: true, 
-      message: 'Friendship API endpoint ready',
+      message: 'Friendship created successfully',
       friendship: {
-        id: `${from}-${to}-${Date.now()}`,
-        from,
-        to,
-        label,
-        type,
-        createdAt: new Date().toISOString()
+        id: friendship.id,
+        from: friendship.fromProfile.ensName,
+        to: friendship.toProfile.ensName,
+        label: friendship.label,
+        type: friendship.type.toLowerCase(),
+        strength: friendship.strength,
+        createdAt: friendship.createdAt.toISOString()
       }
     });
   } catch (error) {
+    console.error('POST /api/friendships error:', error);
     return NextResponse.json(
-      { error: 'Failed to create friendship' }, 
+      { error: 'Failed to create friendship', details: error instanceof Error ? error.message : 'Unknown error' }, 
       { status: 500 }
     );
   }
@@ -57,27 +105,32 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
+    await connectToDatabase();
     const { searchParams } = new URL(request.url);
-    const from = searchParams.get('from');
-    const to = searchParams.get('to');
     const id = searchParams.get('id');
 
-    if (!id && (!from || !to)) {
+    if (!id) {
       return NextResponse.json(
-        { error: 'Either ID or both from/to parameters are required' }, 
+        { error: 'Friendship ID is required' }, 
         { status: 400 }
       );
     }
 
-    // Since we're using localStorage, we'll return success
-    // The actual operation will be handled on the client side
+    const deletedFriendship = await FriendshipService.deleteFriendship(id);
+
     return NextResponse.json({ 
       success: true, 
-      message: 'Friendship deletion API endpoint ready' 
+      message: 'Friendship deleted successfully',
+      friendship: {
+        id: deletedFriendship.id,
+        from: deletedFriendship.fromProfile.ensName,
+        to: deletedFriendship.toProfile.ensName,
+      }
     });
   } catch (error) {
+    console.error('DELETE /api/friendships error:', error);
     return NextResponse.json(
-      { error: 'Failed to delete friendship' }, 
+      { error: 'Failed to delete friendship', details: error instanceof Error ? error.message : 'Unknown error' }, 
       { status: 500 }
     );
   }

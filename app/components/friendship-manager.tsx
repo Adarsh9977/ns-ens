@@ -151,7 +151,9 @@ interface FriendshipListProps {
     from: string;
     to: string;
     label?: string;
-    type: 'manual' | 'social';
+    type: 'manual' | 'social' | 'mixed';
+    strength?: number;
+    sharedPlatforms?: string[];
   }>;
   onRemoveFriendship: (id: string, from: string, to: string) => void;
 }
@@ -159,6 +161,7 @@ interface FriendshipListProps {
 export function FriendshipList({ friendships, onRemoveFriendship }: FriendshipListProps) {
   const manualFriendships = friendships.filter(f => f.type === 'manual');
   const socialFriendships = friendships.filter(f => f.type === 'social');
+  const mixedFriendships = friendships.filter(f => f.type === 'mixed');
 
   return (
     <Card className="shadow-sm">
@@ -221,6 +224,44 @@ export function FriendshipList({ friendships, onRemoveFriendship }: FriendshipLi
                       </span>
                     )}
                   </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {mixedFriendships.length > 0 && (
+          <div>
+            <h4 className="font-medium text-sm mb-2 text-purple-600">Mixed Connections (Social + Manual)</h4>
+            <div className="space-y-2">
+              {mixedFriendships.map(friendship => (
+                <div 
+                  key={friendship.id} 
+                  className="flex items-center justify-between p-2 bg-purple-50 dark:bg-purple-900/20 rounded-lg border border-purple-200 dark:border-purple-800"
+                >
+                  <div className="text-sm">
+                    <span className="font-medium">{friendship.from}</span>
+                    <span className="mx-2 text-muted-foreground">↔</span>
+                    <span className="font-medium">{friendship.to}</span>
+                    {friendship.label && (
+                      <span className="ml-2 text-xs text-muted-foreground">
+                        ({friendship.label})
+                      </span>
+                    )}
+                    {friendship.sharedPlatforms && friendship.sharedPlatforms.length > 0 && (
+                      <span className="ml-2 text-xs text-muted-foreground">
+                        + {friendship.sharedPlatforms.join(', ')}
+                      </span>
+                    )}
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onRemoveFriendship(friendship.id, friendship.from, friendship.to)}
+                    className="text-red-600 hover:text-red-700 hover:bg-red-50 focus:ring-0 focus:outline-none transition-colors"
+                  >
+                    <X className="h-3 w-3" />
+                  </Button>
                 </div>
               ))}
             </div>
