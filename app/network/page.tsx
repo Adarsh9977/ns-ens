@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Trash2, Plus, UserPlus, Users } from "lucide-react";
 import { useRouter } from 'next/navigation';
 import { FriendshipDB, Friendship } from '@/lib/friendships-db';
+import { analytics, trackPageView } from '@/lib/analytics';
 import { AddFriendshipDialog, FriendshipList } from '@/app/components/friendship-manager';
 
 interface ENSNetworkNode {
@@ -208,6 +209,10 @@ export default function ENSNetworkPage() {
       
       // Reload all friendships to get the updated state
       await loadFriendships();
+      
+      // Track friendship creation
+      analytics.trackFriendshipCreated('manual', from, to);
+      
       // Note: buildNetworkGraph() will be called automatically via useEffect when profilesData changes
     } catch (error) {
       alert(error instanceof Error ? error.message : 'Failed to add friendship');
@@ -328,6 +333,11 @@ export default function ENSNetworkPage() {
       
       results.forEach(profile => {
         profiles[profile.name] = profile;
+        // Track profile loading
+        analytics.trackProfileLoad(profile.name, !profile.error);
+        if (profile.error) {
+          analytics.trackProfileError(profile.name, profile.error);
+        }
       });
 
       setProfilesData(profiles);
@@ -341,6 +351,8 @@ export default function ENSNetworkPage() {
   // Load friendships on component mount
   useEffect(() => {
     loadFriendships();
+    // Track page view
+    trackPageView('network');
   }, []);
 
   // Process profiles and auto-detect social connections
@@ -497,7 +509,7 @@ export default function ENSNetworkPage() {
               variant="outline"
               className="focus:ring-0 focus:outline-none hover:bg-muted transition-colors"
             >
-              ← Back to Profile Viewer
+              ← Back
             </Button>
           </div>
         </div>
